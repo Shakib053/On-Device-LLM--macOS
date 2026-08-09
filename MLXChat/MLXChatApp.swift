@@ -15,7 +15,7 @@ struct MLXChatApp: App {
         .defaultSize(width: 1180, height: 760)
         .commands {
             // Remove the default "New Window" item — this app is single-window.
-            CommandGroup(replace: .newItem) {}
+            CommandGroup(replacing: .newItem) {}
         }
     }
 }

@@ -1,5 +1,12 @@
 import Foundation
 import SwiftUI
+import MLXLLM
+import MLXLMCommon
+import MLXHuggingFace
+import HuggingFace
+import Tokenizers
+
+// MARK: - ModelStore
 
 @MainActor
 final class ModelStore: ObservableObject {
@@ -25,20 +32,68 @@ final class ModelStore: ObservableObject {
     @Published var systemPrompt: String = "You are a helpful, concise assistant running locally on this Mac."
 
     /// Non-nil id of the model the user is trying to download while at capacity.
-    /// Presence of a value drives the swap sheet's `.sheet(item:)` presentation.
     @Published var swapTargetId: String?
     @Published var toastText: String?
 
     // MARK: Private
 
-    private var downloadTimers: [String: Timer] = [:]
+    /// Active download tasks keyed by model ID.
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+
+    /// The currently loaded MLX model container. Only one model is held in memory at a time.
+    private var modelContainer: ModelContainer?
+    /// ID of the model whose weights are currently loaded into modelContainer.
+    private var loadedModelId: String?
+
+    /// Background model-load task (fires when the user taps a downloaded model in the sidebar).
+    private var loadTask: Task<Void, Never>?
+    /// Active text-generation task.
+    private var generationTask: Task<Void, Never>?
+
     private var pulseTimer: Timer?
     private var toastTask: Task<Void, Never>?
 
+    // MARK: Init — restore persisted download state
+
+    init() {
+        restoreDownloadedState()
+    }
+
+    /// Check which models are already on disk and mark them as downloaded
+    /// so the UI reflects reality after an app restart.
+    private func restoreDownloadedState() {
+        let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let hubModelsDir = docsURL
+            .appendingPathComponent("huggingface")
+            .appendingPathComponent("models")
+
+        for i in models.indices {
+            let repoFolder = models[i].huggingFaceId
+                .replacingOccurrences(of: "/", with: "--")
+            let modelDir = hubModelsDir.appendingPathComponent(repoFolder)
+
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: modelDir.path, isDirectory: &isDir),
+                  isDir.boolValue
+            else { continue }
+
+            // Confirm there's at least one .safetensors file (complete download)
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: modelDir.path)) ?? []
+            if contents.contains(where: { $0.hasSuffix(".safetensors") }) {
+                models[i].isDownloaded = true
+                models[i].progress = 100
+            }
+        }
+
+        // Auto-select the first downloaded model, if any
+        activeModelId = models.first(where: { $0.isDownloaded })?.id
+        if let id = activeModelId {
+            scheduleLoad(id)
+        }
+    }
+
     // MARK: Derived
 
-    /// Models that currently occupy one of the two on-device slots —
-    /// either fully downloaded, or mid-download.
     var occupyingModels: [LocalModel] {
         models.filter { $0.isDownloaded || $0.isDownloading }
     }
@@ -70,11 +125,10 @@ final class ModelStore: ObservableObject {
 
     // MARK: - Download flow
 
-    /// Entry point for every "Download" tap in the UI. Starts the download
-    /// immediately if a slot is free, otherwise opens the swap sheet.
+    /// Entry point for every "Download" tap in the UI.
     func requestDownload(_ id: String) {
         guard let model = models.first(where: { $0.id == id }) else { return }
-        guard !model.isDownloaded, downloadTimers[id] == nil else { return }
+        guard !model.isDownloaded, downloadTasks[id] == nil else { return }
 
         if occupyingModels.count >= Self.maxModels {
             swapTargetId = id
@@ -83,58 +137,128 @@ final class ModelStore: ObservableObject {
         startDownload(id)
     }
 
+    /// Begins a real download of the model from HuggingFace via LLMModelFactory.
     func startDownload(_ id: String) {
         guard let idx = models.firstIndex(where: { $0.id == id }) else { return }
-        guard downloadTimers[id] == nil, !models[idx].isDownloaded else { return }
+        guard downloadTasks[id] == nil, !models[idx].isDownloaded else { return }
+
+        let hfId = models[idx].huggingFaceId
+        // Show progress immediately so the spinner appears without delay
         models[idx].progress = 1
 
-        let timer = Timer.scheduledTimer(withTimeInterval: 0.26, repeats: true) { [weak self] timer in
-            Task { @MainActor in
-                self?.tickDownload(id: id, timer: timer)
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let config = ModelConfiguration(id: hfId)
+
+                // loadContainer downloads model weights from HuggingFace and calls
+                // the progress handler as individual files are fetched.
+                let container = try await #huggingFaceLoadModelContainer(configuration: config) { progress in
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              let idx = self.models.firstIndex(where: { $0.id == id })
+                        else { return }
+                        // Cap at 99 — we flip to 100 only after the download fully completes
+                        let pct = min(99.0, progress.fractionCompleted * 100.0)
+                        if pct > self.models[idx].progress {
+                            self.models[idx].progress = pct
+                        }
+                    }
+                }
+
+                // ── Download complete ──
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          let idx = self.models.firstIndex(where: { $0.id == id })
+                    else { return }
+                    self.models[idx].isDownloaded = true
+                    self.models[idx].progress = 100
+                    self.downloadTasks.removeValue(forKey: id)
+                    self.showToast("\(self.models[idx].name) downloaded — ready to use")
+
+                    // Auto-select if nothing is active yet
+                    if self.activeModelId == nil {
+                        self.activeModelId = id
+                        self.modelContainer = container
+                        self.loadedModelId = id
+                    }
+                }
+
+            } catch is CancellationError {
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          let idx = self.models.firstIndex(where: { $0.id == id })
+                    else { return }
+                    self.models[idx].progress = 0
+                    self.downloadTasks.removeValue(forKey: id)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          let idx = self.models.firstIndex(where: { $0.id == id })
+                    else { return }
+                    self.models[idx].progress = 0
+                    self.downloadTasks.removeValue(forKey: id)
+                    self.showToast("Download failed: \(error.localizedDescription)")
+                }
             }
         }
-        downloadTimers[id] = timer
+
+        downloadTasks[id] = task
     }
 
-    private func tickDownload(id: String, timer: Timer) {
-        guard let idx = models.firstIndex(where: { $0.id == id }) else {
-            timer.invalidate()
-            return
-        }
-        models[idx].progress = min(100, models[idx].progress + Double.random(in: 6...20))
-
-        if models[idx].progress >= 100 {
-            models[idx].isDownloaded = true
-            timer.invalidate()
-            downloadTimers[id] = nil
-            showToast("\(models[idx].name) downloaded — ready to use")
-
-            if activeModelId == nil || activeModel?.isDownloaded != true {
-                activeModelId = id
-            }
+    /// Cancels an in-progress download and resets the model's progress.
+    func cancelDownload(_ id: String) {
+        downloadTasks[id]?.cancel()
+        downloadTasks.removeValue(forKey: id)
+        if let idx = models.firstIndex(where: { $0.id == id }) {
+            models[idx].progress = 0
         }
     }
 
-    /// Removes a model's local files (simulated) and clears its chat history.
+    /// Removes a model's local files from disk and clears its chat history.
     func removeModel(_ id: String) {
         guard let idx = models.firstIndex(where: { $0.id == id }) else { return }
 
-        downloadTimers[id]?.invalidate()
-        downloadTimers[id] = nil
+        // Cancel any in-flight download first
+        cancelDownload(id)
+
+        // Unload from memory if this is the currently active model
+        if loadedModelId == id {
+            modelContainer = nil
+            loadedModelId = nil
+        }
+        loadTask?.cancel()
+        loadTask = nil
 
         let name = models[idx].name
+        let hfId = models[idx].huggingFaceId
+
         models[idx].isDownloaded = false
         models[idx].progress = 0
         chatHistories[id] = nil
 
         if activeModelId == id {
-            activeModelId = models.first(where: { $0.isDownloaded })?.id
+            activeModelId = models.first(where: { $0.isDownloaded && $0.id != id })?.id
+            if let newId = activeModelId { scheduleLoad(newId) }
         }
+
+        // Actually delete the downloaded files from disk
+        Task.detached {
+            let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            // HuggingFace Hub stores models at: Documents/huggingface/models/{org}--{repo}
+            let repoFolder = hfId.replacingOccurrences(of: "/", with: "--")
+            let modelDir = docsURL
+                .appendingPathComponent("huggingface")
+                .appendingPathComponent("models")
+                .appendingPathComponent(repoFolder)
+            try? FileManager.default.removeItem(at: modelDir)
+        }
+
         showToast("\(name) removed")
     }
 
-    /// Called from the swap sheet: removes `removeId` and starts downloading
-    /// whichever model triggered the sheet (`swapTargetId`).
+    /// Called from the swap sheet: removes `removeId` and starts downloading `swapTargetId`.
     func confirmSwap(remove removeId: String) {
         guard let newId = swapTargetId else { return }
         let newName = models.first(where: { $0.id == newId })?.name ?? "model"
@@ -148,24 +272,58 @@ final class ModelStore: ObservableObject {
         swapTargetId = nil
     }
 
+    /// Switches the active model. If the model isn't loaded yet, loads it in the background.
     func setActive(_ id: String) {
         guard let m = models.first(where: { $0.id == id }), m.isDownloaded else { return }
         activeModelId = id
+
+        // Nothing to do if this model is already the one in memory
+        guard loadedModelId != id else { return }
+
+        scheduleLoad(id)
     }
 
-    // MARK: - Chat (simulated streaming — swap in real MLX generation here)
+    /// Cancels any existing load task and starts loading model `id` into memory.
+    private func scheduleLoad(_ id: String) {
+        guard let m = models.first(where: { $0.id == id }), m.isDownloaded else { return }
+        loadTask?.cancel()
+        // Unload previous model to free unified memory
+        modelContainer = nil
+        loadedModelId = nil
 
-    private static let sampleReplies = [
-        "Sure — here's a concise way to think about it: break the problem into smaller steps, verify each one, then combine the results.",
-        "Good question. On this Mac, everything runs locally through MLX, so responses stay fast and private with no network round-trip.",
-        "Here's a quick example:\n\nlet result = model.generate(prompt: \"Hello\")\nprint(result)\n\nLet me know if you'd like it adapted.",
-        "That depends on your context length and quantization — smaller 4-bit models trade a little accuracy for much faster generation on Apple Silicon.",
-        "Got it. I'll keep the explanation short: the core idea is caching intermediate states so each new token only needs the latest computation.",
-    ]
+        let hfId = m.huggingFaceId
+
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let config = ModelConfiguration(id: hfId)
+                // loadContainer is cheap when files are already on disk — it just memory-maps them
+                let container = try await #huggingFaceLoadModelContainer(configuration: config) { _ in }
+
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.modelContainer = container
+                    self.loadedModelId = id
+                }
+            } catch is CancellationError {
+                // Another model was selected; ignore
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Failed to load model: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Chat — real MLX streaming inference
 
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isGenerating, let id = activeModelId, !trimmed.isEmpty else { return }
+        guard let container = modelContainer else {
+            showToast("Model is loading — please wait a moment")
+            return
+        }
 
         chatHistories[id, default: []].append(ChatMessage(role: .user, text: trimmed))
         chatHistories[id, default: []].append(ChatMessage(role: .assistant, text: "", isStreaming: true))
@@ -174,27 +332,69 @@ final class ModelStore: ObservableObject {
         isGenerating = true
         startPulse()
 
-        let words = Self.sampleReplies.randomElement()!.split(separator: " ").map(String.init)
-        var i = 0
+        // Capture generation parameters here on the MainActor before leaving it
+        let sysPmt   = systemPrompt
+        let temp     = Float(temperature)
+        let topPVal  = Float(topP)
+        let maxToks  = Int(contextLength)
 
-        Timer.scheduledTimer(withTimeInterval: 0.055, repeats: true) { [weak self] timer in
-            Task { @MainActor in
-                guard let self else { return }
-                guard i < words.count, self.chatHistories[id] != nil else {
-                    timer.invalidate()
-                    self.chatHistories[id]?[msgIndex].isStreaming = false
-                    self.isGenerating = false
-                    self.stopPulse()
-                    self.tokensPerSecond = 0
-                    return
+        generationTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                // Build the chat messages array and wrap in UserInput
+                let messages: [MLXLMCommon.Message] = [
+                    ["role": "system", "content": sysPmt],
+                    ["role": "user",   "content": trimmed],
+                ]
+                let userInput = UserInput(messages: messages)
+                let params    = GenerateParameters(temperature: temp, topP: topPVal)
+
+                // Tokenize inside the container's serial context
+                let lmInput = try await container.prepare(input: userInput)
+
+                // Stream generation via the modern AsyncStream<Generation> API
+                let stream = try await container.generate(input: lmInput, parameters: params)
+
+                var totalTokens = 0
+                for await generation in stream {
+                    if Task.isCancelled { break }
+                    switch generation {
+                    case .chunk(let newText):
+                        totalTokens += 1   // each yielded chunk ≈ 1 decoded token
+                        await MainActor.run { [weak self] in
+                            self?.chatHistories[id]?[msgIndex].text += newText
+                        }
+                        if totalTokens >= maxToks { break }
+                    case .info(let info):
+                        // Library-calculated tokens/sec — more accurate than hand-timing
+                        let tps = Int(info.tokensPerSecond)
+                        await MainActor.run { [weak self] in
+                            self?.tokensPerSecond = tps
+                        }
+                    default:
+                        break
+                    }
                 }
-                let word = words[i]
-                self.chatHistories[id]?[msgIndex].text += (i == 0 ? "" : " ") + word
-                self.tokensPerSecond = Int.random(in: 55...85)
-                i += 1
+            } catch is CancellationError {
+                // User navigated away; clean up silently
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Generation error: \(error.localizedDescription)")
+                }
+            }
+
+            // ── Generation complete ──
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.chatHistories[id]?[msgIndex].isStreaming = false
+                self.isGenerating = false
+                self.stopPulse()
+                self.tokensPerSecond = 0
             }
         }
     }
+
+    // MARK: - Pulse animation
 
     private func startPulse() {
         pulseTimer?.invalidate()
