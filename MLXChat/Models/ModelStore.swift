@@ -375,7 +375,7 @@ final class ModelStore: ObservableObject {
 
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isGenerating, let id = activeModelId, !trimmed.isEmpty else { return }
+        guard !isGenerating, activeModelId != nil, !trimmed.isEmpty else { return }
         guard let container = modelContainer else {
             showToast("Model is loading — please wait a moment")
             return

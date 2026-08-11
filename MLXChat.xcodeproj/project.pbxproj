@@ -19,6 +19,8 @@
 		3B617F50A58BC7EB23EBC752 /* SettingsDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4369DDFC3871ECD6D81D0983 /* SettingsDrawerView.swift */; };
 		7ACDA60124115B43808C571B /* SwapSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC2FACDC84A8E1DD82FE1D0 /* SwapSheetView.swift */; };
 		F8726041D5188DF730C61812 /* ToastView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE10A9F083D74806D7D313F /* ToastView.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* ChatSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* ChatSession.swift */; };
+		C3D4E5F60718293A4B5C6D7E /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F60718293A4B5C6D7E8F /* ChatListView.swift */; };
 		FA1111CCC0000000000000C1 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = FA1111BBB0000000000000B1 /* MLX */; };
 		FA1111CCC0000000000000C2 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = FA1111BBB0000000000000B2 /* MLXLLM */; };
 		FA1111CCC0000000000000C3 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = FA1111BBB0000000000000B3 /* MLXLMCommon */; };
@@ -40,6 +42,8 @@
 		4369DDFC3871ECD6D81D0983 /* SettingsDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDrawerView.swift; sourceTree = "<group>"; };
 		3EC2FACDC84A8E1DD82FE1D0 /* SwapSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwapSheetView.swift; sourceTree = "<group>"; };
 		0DE10A9F083D74806D7D313F /* ToastView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastView.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6D /* ChatSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSession.swift; sourceTree = "<group>"; };
+		D4E5F60718293A4B5C6D7E8F /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatListView.swift; sourceTree = "<group>"; };
 		E4BC0464CE38E70FF646A4B5 /* MLXChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MLXChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -93,6 +97,7 @@
 			children = (
 				818813BED50B5DD1DDD9A189 /* LocalModel.swift */,
 				F31F633C4D90CEAFFB8C4AEE /* ChatMessage.swift */,
+				B2C3D4E5F60718293A4B5C6D /* ChatSession.swift */,
 				5DD611717A0353A608DC73EB /* ModelStore.swift */,
 			);
 			path = Models;
@@ -103,6 +108,7 @@
 			children = (
 				B6463A10300FC831EFCF89FD /* SidebarView.swift */,
 				53DDB860714291EAEA42AE6F /* ChatView.swift */,
+				D4E5F60718293A4B5C6D7E8F /* ChatListView.swift */,
 				4F417A150AB3F33B58A4952F /* OnboardingView.swift */,
 				4369DDFC3871ECD6D81D0983 /* SettingsDrawerView.swift */,
 				3EC2FACDC84A8E1DD82FE1D0 /* SwapSheetView.swift */,
@@ -205,6 +211,8 @@
 				3B617F50A58BC7EB23EBC752 /* SettingsDrawerView.swift in Sources */,
 				7ACDA60124115B43808C571B /* SwapSheetView.swift in Sources */,
 				F8726041D5188DF730C61812 /* ToastView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* ChatSession.swift in Sources */,
+				C3D4E5F60718293A4B5C6D7E /* ChatListView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -120,7 +120,7 @@ struct SidebarView: View {
         .padding(.vertical, 7)
         .padding(.horizontal, 10)
         .background(Theme.accentDim)
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.accent, opacity: 0.2, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.accent.opacity(0.2), lineWidth: 1))
         .cornerRadius(7)
     }
 

@@ -93,7 +93,7 @@ struct ChatView: View {
                         }
                     }
                     .padding(.vertical, 22)
-                    .onChange(of: session.messages.last?.text) { _ in
+                    .onChange(of: session.messages.last?.text) {
                         if let last = session.messages.last {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
