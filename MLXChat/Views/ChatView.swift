@@ -11,8 +11,8 @@ struct ChatView: View {
 
             if !store.hasAnyDownloaded {
                 OnboardingView()
-            } else if store.activeModel == nil {
-                emptyStateNoSelection
+            } else if store.activeChatSession == nil {
+                emptyStateNoChat
             } else {
                 messagesList
                 Divider().overlay(Theme.border)
@@ -85,21 +85,21 @@ struct ChatView: View {
     private var messagesList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if let history = store.activeModelId.flatMap({ store.chatHistories[$0] }), !history.isEmpty {
+                if let session = store.activeChatSession, !session.messages.isEmpty {
                     LazyVStack(spacing: 8) {
-                        ForEach(history) { msg in
+                        ForEach(session.messages) { msg in
                             MessageBubble(message: msg, modelInitials: store.activeModel?.initials ?? "AI")
                                 .id(msg.id)
                         }
                     }
                     .padding(.vertical, 22)
-                    .onChange(of: history.last?.text) { _ in
-                        if let last = history.last {
+                    .onChange(of: session.messages.last?.text) {
+                        if let last = session.messages.last {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
                     .onAppear {
-                        if let last = history.last {
+                        if let last = session.messages.last {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
@@ -127,14 +127,14 @@ struct ChatView: View {
         .padding(40)
     }
 
-    private var emptyStateNoSelection: some View {
+    private var emptyStateNoChat: some View {
         VStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16).fill(Theme.bgElevated).frame(width: 56, height: 56)
-                Image(systemName: "rectangle.stack").foregroundColor(Theme.textTertiary)
+                Image(systemName: "bubble.left").foregroundColor(Theme.textTertiary)
             }
-            Text("No model selected").font(.system(size: 15)).foregroundColor(Theme.textSecondary)
-            Text("Choose a downloaded model from the sidebar to start chatting.")
+            Text("No chat selected").font(.system(size: 15)).foregroundColor(Theme.textSecondary)
+            Text("Select a chat from the sidebar or tap \u{201C}New Chat\u{201D} to start one.")
                 .font(.system(size: 12.5)).foregroundColor(Theme.textTertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)

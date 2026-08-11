@@ -5,10 +5,70 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
+            tabBar
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            if store.sidebarTab == .models {
+                modelsContent
+            } else {
+                ChatListView()
+            }
+
+            capacityRow
+                .padding(.horizontal, 16)
+                .padding(.top, 9)
+                .padding(.bottom, 3)
+
+            storageFooter
+        }
+        .background(Theme.bgSidebar)
+    }
+
+    // MARK: - Tab Bar
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(SidebarTab.allCases, id: \.self) { tab in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        store.sidebarTab = tab
+                    }
+                } label: {
+                    Text(tab.rawValue)
+                        .font(.system(size: 13, weight: store.sidebarTab == tab ? .semibold : .regular))
+                        .foregroundColor(store.sidebarTab == tab ? Theme.textPrimary : Theme.textTertiary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            store.sidebarTab == tab
+                                ? Theme.bgElevated
+                                : Color.clear
+                        )
+                        .cornerRadius(7)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Theme.bgElevated.opacity(0.5))
+        .cornerRadius(10)
+    }
+
+    // MARK: - Models Tab Content
+
+    private var modelsContent: some View {
+        VStack(spacing: 0) {
+            searchField
+                .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+
+            if store.pendingNewChat {
+                newChatPrompt
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
@@ -34,16 +94,37 @@ struct SidebarView: View {
                 }
                 .padding(.bottom, 12)
             }
-
-            capacityRow
-                .padding(.horizontal, 16)
-                .padding(.top, 9)
-                .padding(.bottom, 3)
-
-            storageFooter
         }
-        .background(Theme.bgSidebar)
     }
+
+    // MARK: - New Chat Prompt
+
+    private var newChatPrompt: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.left")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Theme.accent)
+            Text("Pick a model to start chatting")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.textSecondary)
+            Spacer()
+            Button {
+                store.pendingNewChat = false
+            } label: {
+                Text("Cancel")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .background(Theme.accentDim)
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.accent.opacity(0.2), lineWidth: 1))
+        .cornerRadius(7)
+    }
+
+    // MARK: - Search
 
     private var searchField: some View {
         HStack(spacing: 6) {
@@ -149,7 +230,13 @@ struct DownloadedModelRow: View {
         .cornerRadius(7)
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
-        .onTapGesture { store.setActive(model.id) }
+        .onTapGesture {
+            if store.pendingNewChat {
+                store.startChatWithModel(model.id)
+            } else {
+                store.setActive(model.id)
+            }
+        }
         .onHover { hovering = $0 }
     }
 
