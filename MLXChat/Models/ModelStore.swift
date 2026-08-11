@@ -459,6 +459,13 @@ final class ModelStore: ObservableObject {
         }
     }
 
+    /// Cancels the in-flight generation. The generation task's own cleanup
+    /// resets `isGenerating`, stops the pulse meter, and finalizes the
+    /// partial assistant message.
+    func stopGeneration() {
+        generationTask?.cancel()
+    }
+
     // MARK: - Pulse animation
 
     private func startPulse() {

@@ -153,16 +153,23 @@ struct ChatView: View {
                     .font(.system(size: 13.5))
                     .onSubmit { send() }
 
-                Button(action: send) {
-                    Image(systemName: "paperplane.fill")
+                Button(action: store.isGenerating ? store.stopGeneration : send) {
+                    Image(systemName: store.isGenerating ? "stop.fill" : "paperplane.fill")
                         .font(.system(size: 12))
-                        .foregroundColor(canSend ? Theme.onAccent : Theme.textTertiary)
+                        .foregroundColor(
+                            store.isGenerating ? Color.white
+                                : (canSend ? Theme.onAccent : Theme.textTertiary)
+                        )
                         .frame(width: 30, height: 30)
-                        .background(canSend ? Theme.accent : Theme.bgElevated)
+                        .background(
+                            store.isGenerating ? Theme.danger
+                                : (canSend ? Theme.accent : Theme.bgElevated)
+                        )
                         .cornerRadius(8)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canSend)
+                .disabled(!canSend && !store.isGenerating)
+                .help(store.isGenerating ? "Stop generating" : "Send")
             }
             .padding(8)
             .background(Theme.bgElevated)
