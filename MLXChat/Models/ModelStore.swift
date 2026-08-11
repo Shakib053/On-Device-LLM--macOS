@@ -6,6 +6,13 @@ import MLXHuggingFace
 import HuggingFace
 import Tokenizers
 
+// MARK: - Sidebar Tab
+
+enum SidebarTab: String, CaseIterable {
+    case models = "Models"
+    case chats = "Chats"
+}
+
 // MARK: - ModelStore
 
 @MainActor
@@ -20,6 +27,13 @@ final class ModelStore: ObservableObject {
     @Published var activeModelId: String?
     @Published var chatHistories: [String: [ChatMessage]] = [:]
     @Published var searchText: String = ""
+
+    // Sidebar tabs & chat sessions
+    @Published var sidebarTab: SidebarTab = .models
+    @Published var chatSessions: [ChatSession] = []
+    @Published var activeChatSessionId: UUID?
+    /// When true, tapping a downloaded model in the Models tab creates a new chat.
+    @Published var pendingNewChat: Bool = false
 
     @Published var isGenerating: Bool = false
     @Published var tokensPerSecond: Int = 0
@@ -121,6 +135,48 @@ final class ModelStore: ObservableObject {
 
     private func matchesSearch(_ m: LocalModel) -> Bool {
         searchText.isEmpty || m.name.localizedCaseInsensitiveContains(searchText)
+    }
+
+    // MARK: - Chat Sessions
+
+    var activeChatSession: ChatSession? {
+        guard let id = activeChatSessionId else { return nil }
+        return chatSessions.first { $0.id == id }
+    }
+
+    /// Switches to the Models tab and prepares to create a new chat on model selection.
+    func createNewChat() {
+        sidebarTab = .models
+        activeChatSessionId = nil
+        pendingNewChat = true
+    }
+
+    /// Called when the user taps a downloaded model while `pendingNewChat` is true.
+    func startChatWithModel(_ modelId: String) {
+        guard let model = models.first(where: { $0.id == modelId }), model.isDownloaded else { return }
+        let session = ChatSession(title: "Chat with \(model.name)", modelId: modelId)
+        chatSessions.insert(session, at: 0)
+        activeChatSessionId = session.id
+        pendingNewChat = false
+        sidebarTab = .chats
+        setActive(modelId)
+    }
+
+    /// Switches to an existing chat session.
+    func selectChat(_ sessionId: UUID) {
+        activeChatSessionId = sessionId
+        pendingNewChat = false
+        if let session = chatSessions.first(where: { $0.id == sessionId }) {
+            setActive(session.modelId)
+        }
+    }
+
+    /// Deletes a chat session.
+    func deleteChat(_ sessionId: UUID) {
+        chatSessions.removeAll { $0.id == sessionId }
+        if activeChatSessionId == sessionId {
+            activeChatSessionId = chatSessions.first?.id
+        }
     }
 
     // MARK: - Download flow
@@ -324,10 +380,14 @@ final class ModelStore: ObservableObject {
             showToast("Model is loading — please wait a moment")
             return
         }
+        guard let sessionIndex = chatSessions.firstIndex(where: { $0.id == activeChatSessionId }) else {
+            showToast("No active chat — tap \"New Chat\" to start one")
+            return
+        }
 
-        chatHistories[id, default: []].append(ChatMessage(role: .user, text: trimmed))
-        chatHistories[id, default: []].append(ChatMessage(role: .assistant, text: "", isStreaming: true))
-        let msgIndex = chatHistories[id]!.count - 1
+        chatSessions[sessionIndex].messages.append(ChatMessage(role: .user, text: trimmed))
+        chatSessions[sessionIndex].messages.append(ChatMessage(role: .assistant, text: "", isStreaming: true))
+        let msgIndex = chatSessions[sessionIndex].messages.count - 1
 
         isGenerating = true
         startPulse()
@@ -362,7 +422,10 @@ final class ModelStore: ObservableObject {
                     case .chunk(let newText):
                         totalTokens += 1   // each yielded chunk ≈ 1 decoded token
                         await MainActor.run { [weak self] in
-                            self?.chatHistories[id]?[msgIndex].text += newText
+                            guard let self else { return }
+                            if let idx = self.chatSessions.firstIndex(where: { $0.id == self.activeChatSessionId }) {
+                                self.chatSessions[idx].messages[msgIndex].text += newText
+                            }
                         }
                         if totalTokens >= maxToks { break }
                     case .info(let info):
@@ -386,7 +449,9 @@ final class ModelStore: ObservableObject {
             // ── Generation complete ──
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.chatHistories[id]?[msgIndex].isStreaming = false
+                if let idx = self.chatSessions.firstIndex(where: { $0.id == self.activeChatSessionId }) {
+                    self.chatSessions[idx].messages[msgIndex].isStreaming = false
+                }
                 self.isGenerating = false
                 self.stopPulse()
                 self.tokensPerSecond = 0
